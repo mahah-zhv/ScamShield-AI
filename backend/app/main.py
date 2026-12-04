@@ -86,6 +86,20 @@ class FakeJobRequest(BaseModel):
 class URLRequest(BaseModel):
     url: str = Field(min_length=1, max_length=4096)
 
+class UnifiedAnalysisRequest(BaseModel):
+    message: str | None = Field(
+        default=None,
+        max_length=10000
+    )
+
+    url: str | None = Field(
+        default=None,
+        max_length=4096
+    )
+
+    job: FakeJobRequest | None = None
+
+
 
 # =====================================================
 # 5. FAKE JOB TEXT FEATURE CONFIGURATION
@@ -355,6 +369,216 @@ def predict_phishing_url(request: URLRequest):
             "Experimental phishing URL classifier. "
             "The model score is not proof that a website is malicious. "
             "The URL is analyzed using static features and is not opened."
+        )
+    }
+
+@app.post("/analyze")
+def analyze_all(request: UnifiedAnalysisRequest):
+
+    components = {}
+
+    # =========================================
+    # 1. SMS SCAM ANALYSIS
+    # =========================================
+
+    if request.message is not None:
+
+        original_message = request.message.strip()
+
+        if not original_message:
+            raise HTTPException(
+                status_code=400,
+                detail="Message cannot be empty."
+            )
+
+        cleaned_message = clean_text(original_message)
+
+        if not cleaned_message:
+            raise HTTPException(
+                status_code=400,
+                detail="Message must contain letters or numbers."
+            )
+
+        message_vector = sms_vectorizer.transform(
+            [cleaned_message]
+        )
+
+        sms_prediction = sms_model.predict(
+            message_vector
+        )[0]
+
+        sms_probabilities = sms_model.predict_proba(
+            message_vector
+        )[0]
+
+        sms_classes = list(sms_model.classes_)
+
+        spam_index = sms_classes.index("spam")
+
+        spam_probability = float(
+            sms_probabilities[spam_index]
+        )
+
+        components["message"] = {
+            "prediction": str(sms_prediction).upper(),
+            "risk_score": round(spam_probability * 100, 2)
+        }
+
+    # =========================================
+    # 2. PHISHING URL ANALYSIS
+    # =========================================
+
+    if request.url is not None:
+
+        original_url = request.url.strip()
+
+        if not original_url:
+            raise HTTPException(
+                status_code=400,
+                detail="URL cannot be empty."
+            )
+
+        try:
+            url_features = extract_url_features(
+                original_url
+            )
+
+            url_input = pd.DataFrame(
+                [url_features],
+                columns=URL_FEATURE_COLUMNS
+            )
+
+            url_prediction = int(
+                url_model.predict(url_input)[0]
+            )
+
+            url_probabilities = url_model.predict_proba(
+                url_input
+            )[0]
+
+            url_classes = list(url_model.classes_)
+
+            phishing_index = url_classes.index(
+                PHISHING_CLASS
+            )
+
+            phishing_probability = float(
+                url_probabilities[phishing_index]
+            )
+
+            components["url"] = {
+                "prediction": (
+                    "PHISHING"
+                    if url_prediction == PHISHING_CLASS
+                    else "LEGITIMATE"
+                ),
+                "risk_score": round(
+                    phishing_probability * 100, 2
+                )
+            }
+
+        except (ValueError, TypeError) as error:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unable to analyse URL: {str(error)}"
+            )
+
+    # =========================================
+    # 3. FAKE JOB ANALYSIS
+    # =========================================
+
+    if request.job is not None:
+
+        job_data = request.job.model_dump()
+
+        job_text = combine_job_text(job_data)
+
+        if not job_text.strip():
+            raise HTTPException(
+                status_code=400,
+                detail="Please provide job title or description."
+            )
+
+        job_input = pd.DataFrame([{
+            "job_text": job_text,
+            "telecommuting": job_data["telecommuting"],
+            "has_company_logo": job_data["has_company_logo"],
+            "has_questions": job_data["has_questions"]
+        }])
+
+        job_probabilities = fake_job_model.predict_proba(
+            job_input
+        )[0]
+
+        job_classes = list(fake_job_model.classes_)
+
+        fraud_index = job_classes.index(1)
+
+        fraud_probability = float(
+            job_probabilities[fraud_index]
+        )
+
+        is_fraudulent = (
+            fraud_probability >= FAKE_JOB_THRESHOLD
+        )
+
+        components["job"] = {
+            "prediction": (
+                "FRAUDULENT"
+                if is_fraudulent
+                else "LEGITIMATE"
+            ),
+            "risk_score": round(
+                fraud_probability * 100, 2
+            ),
+            "decision_threshold": FAKE_JOB_THRESHOLD
+        }
+
+    # =========================================
+    # 4. VALIDATE INPUT
+    # =========================================
+
+    if not components:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide at least one message, URL, or job posting."
+        )
+
+    # =========================================
+    # 5. UNIFIED RISK SCORING
+    # =========================================
+
+    highest_risk_component = max(
+        components,
+        key=lambda item: components[item]["risk_score"]
+    )
+
+    overall_score = components[
+        highest_risk_component
+    ]["risk_score"]
+
+    if overall_score >= 70:
+        overall_level = "High"
+    elif overall_score >= 30:
+        overall_level = "Medium"
+    else:
+        overall_level = "Low"
+
+    return {
+        "overall_risk_score": overall_score,
+        "overall_risk_level": overall_level,
+        "highest_risk_component": highest_risk_component,
+        "components_analyzed": list(components.keys()),
+        "component_results": components,
+        "scoring_method": (
+            "Maximum component risk score. "
+            "The highest individual risk is used so that "
+            "a high-risk result is not diluted by other inputs."
+        ),
+        "disclaimer": (
+            "ScamShield AI uses experimental machine-learning models. "
+            "Scores are estimates, not proof of fraud or safety. "
+            "Verify suspicious messages, websites, and employers independently."
         )
     }
 
