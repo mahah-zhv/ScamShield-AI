@@ -7,6 +7,7 @@ import pandas as pd
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
+from backend.app.explanation_engine import generate_explanation
 from backend.app.url_features import extract_url_features
 
 
@@ -86,6 +87,7 @@ class FakeJobRequest(BaseModel):
 class URLRequest(BaseModel):
     url: str = Field(min_length=1, max_length=4096)
 
+
 class UnifiedAnalysisRequest(BaseModel):
     message: str | None = Field(
         default=None,
@@ -99,6 +101,14 @@ class UnifiedAnalysisRequest(BaseModel):
 
     job: FakeJobRequest | None = None
 
+    # Optional GenAI explanation
+    include_explanation: bool = False
+
+    # Explanation language
+    language: str = Field(
+        default="English",
+        max_length=30
+    )
 
 
 # =====================================================
@@ -372,6 +382,11 @@ def predict_phishing_url(request: URLRequest):
         )
     }
 
+
+# =====================================================
+# 12. UNIFIED SCAM ANALYSIS + GENAI EXPLANATION
+# =====================================================
+
 @app.post("/analyze")
 def analyze_all(request: UnifiedAnalysisRequest):
 
@@ -564,7 +579,11 @@ def analyze_all(request: UnifiedAnalysisRequest):
     else:
         overall_level = "Low"
 
-    return {
+    # =========================================
+    # 6. PREPARE ML ANALYSIS RESPONSE
+    # =========================================
+
+    response_data = {
         "overall_risk_score": overall_score,
         "overall_risk_level": overall_level,
         "highest_risk_component": highest_risk_component,
@@ -581,6 +600,47 @@ def analyze_all(request: UnifiedAnalysisRequest):
             "Verify suspicious messages, websites, and employers independently."
         )
     }
+
+    # =========================================
+    # 7. GENERATE GENAI EXPLANATION (OPTIONAL)
+    # =========================================
+
+    if request.include_explanation:
+
+        original_inputs = {}
+
+        if request.message is not None:
+            original_inputs["message"] = request.message
+
+        if request.url is not None:
+            original_inputs["url"] = request.url
+
+        if request.job is not None:
+            original_inputs["job"] = request.job.model_dump()
+
+        try:
+
+            ai_explanation = generate_explanation(
+                analysis_result=response_data,
+                original_inputs=original_inputs,
+                language=request.language
+            )
+
+            response_data["ai_explanation"] = ai_explanation
+
+        except RuntimeError as error:
+
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "AI explanation service unavailable. "
+                    "Check whether Ollama is running. "
+                    f"Details: {str(error)}"
+                )
+            )
+
+    # Return final response
+    return response_data
 
 
 # =====================================================
