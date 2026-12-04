@@ -50,3 +50,6 @@ build/
 .pytest_cache/
 .coverage
 htmlcov/
+# Local UCI dataset files
+/SMSSpamCollection
+/readme
