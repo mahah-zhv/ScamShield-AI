@@ -4,47 +4,61 @@ import re
 import joblib
 import pandas as pd
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-# Project paths
+from backend.app.url_features import extract_url_features
+
+
+# =====================================================
+# 1. PROJECT PATHS
+# =====================================================
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MODEL_DIR = PROJECT_ROOT / "backend" / "models"
 
-# Load SMS model and vectorizer
+
+# =====================================================
+# 2. LOAD MACHINE LEARNING MODELS
+# =====================================================
+
+# SMS Spam Detection
 sms_model = joblib.load(MODEL_DIR / "sms_spam_model.joblib")
 sms_vectorizer = joblib.load(MODEL_DIR / "tfidf_vectorizer.joblib")
 
-# Load Fake Job model
+# Fake Job Detection
 fake_job_package = joblib.load(MODEL_DIR / "fake_job_model.joblib")
+
 fake_job_model = fake_job_package["model"]
 FAKE_JOB_THRESHOLD = float(fake_job_package["threshold"])
 
-# Text columns - same order as training
-JOB_TEXT_COLUMNS = [
-    "title",
-    "location",
-    "department",
-    "salary_range",
-    "company_profile",
-    "description",
-    "requirements",
-    "benefits",
-    "employment_type",
-    "required_experience",
-    "required_education",
-    "industry",
-    "function"
-]
+# Phishing URL Detection
+url_package = joblib.load(MODEL_DIR / "phishing_url_model.joblib")
+
+url_model = url_package["model"]
+URL_FEATURE_COLUMNS = url_package["feature_columns"]
+
+# Phishing class is encoded as 1
+PHISHING_CLASS = 1
+
+
+# =====================================================
+# 3. APPLICATION CONFIGURATION
+# =====================================================
 
 app = FastAPI(
     title="ScamShield AI",
-    description="AI-Powered Scam and Phishing Detection Platform",
-    version="1.1.0"
+    description=(
+        "AI-Powered Scam, Phishing URL and Fake Job Detection Platform"
+    ),
+    version="1.2.0"
 )
 
 
-# Request models
+# =====================================================
+# 4. REQUEST VALIDATION MODELS
+# =====================================================
+
 class MessageRequest(BaseModel):
     message: str = Field(min_length=1, max_length=10000)
 
@@ -69,19 +83,58 @@ class FakeJobRequest(BaseModel):
     has_questions: int = Field(default=0, ge=0, le=1)
 
 
-# SMS preprocessing
+class URLRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=4096)
+
+
+# =====================================================
+# 5. FAKE JOB TEXT FEATURE CONFIGURATION
+# =====================================================
+
+JOB_TEXT_COLUMNS = [
+    "title",
+    "location",
+    "department",
+    "salary_range",
+    "company_profile",
+    "description",
+    "requirements",
+    "benefits",
+    "employment_type",
+    "required_experience",
+    "required_education",
+    "industry",
+    "function"
+]
+
+
+# =====================================================
+# 6. TEXT PREPROCESSING FUNCTIONS
+# =====================================================
+
 def clean_text(text: str) -> str:
+    """
+    Clean SMS text using the same preprocessing
+    method used during model training.
+    """
+
     text = text.lower()
     text = re.sub(r"[^a-z0-9\s]", "", text)
     text = re.sub(r"\s+", " ", text).strip()
+
     return text
 
 
-# Fake Job preprocessing
 def combine_job_text(data: dict) -> str:
+    """
+    Combine job posting fields using the same
+    format used during fake job model training.
+    """
+
     parts = []
 
     for column in JOB_TEXT_COLUMNS:
+
         value = str(data.get(column, "") or "").strip()
 
         if value and value.lower() != "nan":
@@ -90,23 +143,46 @@ def combine_job_text(data: dict) -> str:
     return " ".join(parts)
 
 
+# =====================================================
+# 7. HOME ENDPOINT
+# =====================================================
+
 @app.get("/")
 def home():
+
     return {
         "message": "Welcome to ScamShield AI!",
-        "status": "Backend is running successfully"
+        "status": "Backend is running successfully",
+        "available_detection_models": [
+            "SMS Spam Detection",
+            "Phishing URL Detection",
+            "Fake Job Detection"
+        ]
     }
 
+
+# =====================================================
+# 8. HEALTH CHECK ENDPOINT
+# =====================================================
 
 @app.get("/health")
 def health_check():
+
     return {
         "status": "healthy",
-        "project": "ScamShield AI"
+        "project": "ScamShield AI",
+        "models_loaded": {
+            "sms_detection": True,
+            "phishing_url_detection": True,
+            "fake_job_detection": True
+        }
     }
 
 
-# SMS prediction
+# =====================================================
+# 9. SMS SPAM DETECTION
+# =====================================================
+
 @app.post("/predict")
 def predict_message(request: MessageRequest):
 
@@ -114,16 +190,26 @@ def predict_message(request: MessageRequest):
     cleaned_message = clean_text(original_message)
 
     if not cleaned_message:
-        return {
-            "error": "Please enter a message containing letters or numbers."
-        }
 
+        raise HTTPException(
+            status_code=400,
+            detail="Please enter a message containing letters or numbers."
+        )
+
+    # Convert text into TF-IDF features
     message_vector = sms_vectorizer.transform([cleaned_message])
+
+    # Predict message category
     prediction = sms_model.predict(message_vector)[0]
 
+    # Get predicted class confidence
     probabilities = sms_model.predict_proba(message_vector)[0]
+
     classes = list(sms_model.classes_)
-    confidence = float(probabilities[classes.index(prediction)])
+
+    confidence = float(
+        probabilities[classes.index(prediction)]
+    )
 
     risk_level = "High" if prediction == "spam" else "Low"
 
@@ -139,18 +225,26 @@ def predict_message(request: MessageRequest):
     }
 
 
-# Fake Job prediction
+# =====================================================
+# 10. FAKE JOB OFFER DETECTION
+# =====================================================
+
 @app.post("/predict/job")
 def predict_fake_job(request: FakeJobRequest):
 
     job_data = request.model_dump()
+
+    # Combine text fields
     job_text = combine_job_text(job_data)
 
     if not job_text.strip():
-        return {
-            "error": "Please provide a job title or job description."
-        }
 
+        raise HTTPException(
+            status_code=400,
+            detail="Please provide a job title or job description."
+        )
+
+    # Prepare model input
     input_data = pd.DataFrame([{
         "job_text": job_text,
         "telecommuting": job_data["telecommuting"],
@@ -158,20 +252,113 @@ def predict_fake_job(request: FakeJobRequest):
         "has_questions": job_data["has_questions"]
     }])
 
+    # Calculate fraud probability
     probabilities = fake_job_model.predict_proba(input_data)[0]
+
     classes = list(fake_job_model.classes_)
+
     fraud_index = classes.index(1)
 
-    fraud_probability = float(probabilities[fraud_index])
-    is_fraudulent = fraud_probability >= FAKE_JOB_THRESHOLD
+    fraud_probability = float(
+        probabilities[fraud_index]
+    )
+
+    # Apply optimized threshold
+    is_fraudulent = (
+        fraud_probability >= FAKE_JOB_THRESHOLD
+    )
 
     return {
-        "prediction": "FRAUDULENT" if is_fraudulent else "LEGITIMATE",
-        "risk_level": "High" if is_fraudulent else "Low",
-        "fraud_probability": round(fraud_probability * 100, 2),
+        "prediction": (
+            "FRAUDULENT" if is_fraudulent else "LEGITIMATE"
+        ),
+        "risk_level": (
+            "High" if is_fraudulent else "Low"
+        ),
+        "fraud_probability": round(
+            fraud_probability * 100, 2
+        ),
         "decision_threshold": FAKE_JOB_THRESHOLD,
         "disclaimer": (
             "Experimental model trained on a historical job-posting dataset. "
-            "This score is not proof of fraud. Verify the employer independently."
+            "This score is not proof of fraud. "
+            "Verify the employer independently."
         )
     }
+
+
+# =====================================================
+# 11. PHISHING URL DETECTION
+# =====================================================
+
+@app.post("/predict/url")
+def predict_phishing_url(request: URLRequest):
+
+    original_url = request.url.strip()
+
+    if not original_url:
+
+        raise HTTPException(
+            status_code=400,
+            detail="Please provide a URL."
+        )
+
+    try:
+
+        # Extract 18 lexical URL features
+        features = extract_url_features(original_url)
+
+        # Arrange features in exact training order
+        input_data = pd.DataFrame(
+            [features],
+            columns=URL_FEATURE_COLUMNS
+        )
+
+        # Predict URL class
+        prediction = int(
+            url_model.predict(input_data)[0]
+        )
+
+        # Get phishing probability
+        probabilities = url_model.predict_proba(input_data)[0]
+
+        classes = list(url_model.classes_)
+
+        phishing_index = classes.index(PHISHING_CLASS)
+
+        phishing_probability = float(
+            probabilities[phishing_index]
+        )
+
+    except (ValueError, TypeError) as error:
+
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unable to analyse the URL: {str(error)}"
+        )
+
+    is_phishing = prediction == PHISHING_CLASS
+
+    return {
+        "url": original_url,
+        "prediction": (
+            "PHISHING" if is_phishing else "LEGITIMATE"
+        ),
+        "risk_level": (
+            "High" if is_phishing else "Low"
+        ),
+        "phishing_probability": round(
+            phishing_probability * 100, 2
+        ),
+        "features_analyzed": len(URL_FEATURE_COLUMNS),
+        "disclaimer": (
+            "Experimental phishing URL classifier. "
+            "The model score is not proof that a website is malicious. "
+            "The URL is analyzed using static features and is not opened."
+        )
+    }
+
+
+# =====================================================
+# END OF SCAMSHIELD AI API
+# =====================================================

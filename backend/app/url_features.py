@@ -11,6 +11,7 @@ def extract_url_features(url: str) -> dict:
     Important:
     - Does not open or visit the URL.
     - Extracts features directly from the URL string.
+    - Normalizes homepage URLs ("/" and empty path).
     - IP addresses are not counted as subdomains.
     """
 
@@ -33,6 +34,11 @@ def extract_url_features(url: str) -> dict:
     path = parsed.path or ""
     query = parsed.query or ""
 
+    # Normalize homepage URLs
+    # Treat "/" and an empty path as the same homepage
+    if path == "/":
+        path = ""
+
     # Check whether hostname is an IP address
     is_ip_address = 0
 
@@ -42,8 +48,8 @@ def extract_url_features(url: str) -> dict:
     except ValueError:
         pass
 
-    # Count subdomain labels.
-    # Do not count IP address segments as subdomains.
+    # Count subdomain labels
+    # Do not count IP address segments as subdomains
     if hostname and not is_ip_address:
         subdomain_label_count = max(
             len(hostname.split(".")) - 2,
@@ -79,7 +85,9 @@ def extract_url_features(url: str) -> dict:
         "ampersand_count": original_url.count("&"),
         "equal_count": original_url.count("="),
         "percent_count": original_url.count("%"),
-        "slash_count": original_url.count("/"),
+
+        # Count slashes only in the normalized path
+        "slash_count": path.count("/"),
 
         # Domain structure
         "subdomain_label_count": subdomain_label_count,
