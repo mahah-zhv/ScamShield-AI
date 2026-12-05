@@ -39,7 +39,6 @@ url_package = joblib.load(MODEL_DIR / "phishing_url_model.joblib")
 url_model = url_package["model"]
 URL_FEATURE_COLUMNS = url_package["feature_columns"]
 
-# Phishing class is encoded as 1
 PHISHING_CLASS = 1
 
 
@@ -52,7 +51,7 @@ app = FastAPI(
     description=(
         "AI-Powered Scam, Phishing URL and Fake Job Detection Platform"
     ),
-    version="1.2.0"
+    version="1.3.0"
 )
 
 
@@ -89,6 +88,7 @@ class URLRequest(BaseModel):
 
 
 class UnifiedAnalysisRequest(BaseModel):
+
     message: str | None = Field(
         default=None,
         max_length=10000
@@ -99,12 +99,17 @@ class UnifiedAnalysisRequest(BaseModel):
         max_length=4096
     )
 
+    # Full job posting
     job: FakeJobRequest | None = None
 
-    # Optional GenAI explanation
+    # NEW: Simple job description support
+    job_description: str | None = Field(
+        default=None,
+        max_length=20000
+    )
+
     include_explanation: bool = False
 
-    # Explanation language
     language: str = Field(
         default="English",
         max_length=30
@@ -137,10 +142,6 @@ JOB_TEXT_COLUMNS = [
 # =====================================================
 
 def clean_text(text: str) -> str:
-    """
-    Clean SMS text using the same preprocessing
-    method used during model training.
-    """
 
     text = text.lower()
     text = re.sub(r"[^a-z0-9\s]", "", text)
@@ -150,10 +151,6 @@ def clean_text(text: str) -> str:
 
 
 def combine_job_text(data: dict) -> str:
-    """
-    Combine job posting fields using the same
-    format used during fake job model training.
-    """
 
     parts = []
 
@@ -168,7 +165,46 @@ def combine_job_text(data: dict) -> str:
 
 
 # =====================================================
-# 7. HOME ENDPOINT
+# 7. JOB INPUT NORMALIZATION
+# =====================================================
+
+def get_job_data(request: UnifiedAnalysisRequest):
+
+    # Support full job object
+    if request.job is not None:
+
+        job_data = request.job.model_dump()
+
+        if not combine_job_text(job_data).strip():
+            raise HTTPException(
+                status_code=400,
+                detail="Please provide job title or description."
+            )
+
+        return job_data
+
+    # Support simple job_description
+    if request.job_description is not None:
+
+        description = request.job_description.strip()
+
+        if not description:
+            raise HTTPException(
+                status_code=400,
+                detail="Job description cannot be empty."
+            )
+
+        job_data = FakeJobRequest(
+            description=description
+        ).model_dump()
+
+        return job_data
+
+    return None
+
+
+# =====================================================
+# 8. HOME ENDPOINT
 # =====================================================
 
 @app.get("/")
@@ -186,7 +222,7 @@ def home():
 
 
 # =====================================================
-# 8. HEALTH CHECK ENDPOINT
+# 9. HEALTH CHECK ENDPOINT
 # =====================================================
 
 @app.get("/health")
@@ -204,7 +240,7 @@ def health_check():
 
 
 # =====================================================
-# 9. SMS SPAM DETECTION
+# 10. SMS SPAM DETECTION
 # =====================================================
 
 @app.post("/predict")
@@ -220,13 +256,10 @@ def predict_message(request: MessageRequest):
             detail="Please enter a message containing letters or numbers."
         )
 
-    # Convert text into TF-IDF features
     message_vector = sms_vectorizer.transform([cleaned_message])
 
-    # Predict message category
     prediction = sms_model.predict(message_vector)[0]
 
-    # Get predicted class confidence
     probabilities = sms_model.predict_proba(message_vector)[0]
 
     classes = list(sms_model.classes_)
@@ -250,7 +283,7 @@ def predict_message(request: MessageRequest):
 
 
 # =====================================================
-# 10. FAKE JOB OFFER DETECTION
+# 11. FAKE JOB OFFER DETECTION
 # =====================================================
 
 @app.post("/predict/job")
@@ -258,7 +291,6 @@ def predict_fake_job(request: FakeJobRequest):
 
     job_data = request.model_dump()
 
-    # Combine text fields
     job_text = combine_job_text(job_data)
 
     if not job_text.strip():
@@ -268,7 +300,6 @@ def predict_fake_job(request: FakeJobRequest):
             detail="Please provide a job title or job description."
         )
 
-    # Prepare model input
     input_data = pd.DataFrame([{
         "job_text": job_text,
         "telecommuting": job_data["telecommuting"],
@@ -276,7 +307,6 @@ def predict_fake_job(request: FakeJobRequest):
         "has_questions": job_data["has_questions"]
     }])
 
-    # Calculate fraud probability
     probabilities = fake_job_model.predict_proba(input_data)[0]
 
     classes = list(fake_job_model.classes_)
@@ -287,7 +317,6 @@ def predict_fake_job(request: FakeJobRequest):
         probabilities[fraud_index]
     )
 
-    # Apply optimized threshold
     is_fraudulent = (
         fraud_probability >= FAKE_JOB_THRESHOLD
     )
@@ -312,7 +341,7 @@ def predict_fake_job(request: FakeJobRequest):
 
 
 # =====================================================
-# 11. PHISHING URL DETECTION
+# 12. PHISHING URL DETECTION
 # =====================================================
 
 @app.post("/predict/url")
@@ -329,21 +358,17 @@ def predict_phishing_url(request: URLRequest):
 
     try:
 
-        # Extract 18 lexical URL features
         features = extract_url_features(original_url)
 
-        # Arrange features in exact training order
         input_data = pd.DataFrame(
             [features],
             columns=URL_FEATURE_COLUMNS
         )
 
-        # Predict URL class
         prediction = int(
             url_model.predict(input_data)[0]
         )
 
-        # Get phishing probability
         probabilities = url_model.predict_proba(input_data)[0]
 
         classes = list(url_model.classes_)
@@ -384,7 +409,7 @@ def predict_phishing_url(request: URLRequest):
 
 
 # =====================================================
-# 12. UNIFIED SCAM ANALYSIS + GENAI EXPLANATION
+# 13. UNIFIED SCAM ANALYSIS + GENAI EXPLANATION
 # =====================================================
 
 @app.post("/analyze")
@@ -401,6 +426,7 @@ def analyze_all(request: UnifiedAnalysisRequest):
         original_message = request.message.strip()
 
         if not original_message:
+
             raise HTTPException(
                 status_code=400,
                 detail="Message cannot be empty."
@@ -409,6 +435,7 @@ def analyze_all(request: UnifiedAnalysisRequest):
         cleaned_message = clean_text(original_message)
 
         if not cleaned_message:
+
             raise HTTPException(
                 status_code=400,
                 detail="Message must contain letters or numbers."
@@ -448,12 +475,14 @@ def analyze_all(request: UnifiedAnalysisRequest):
         original_url = request.url.strip()
 
         if not original_url:
+
             raise HTTPException(
                 status_code=400,
                 detail="URL cannot be empty."
             )
 
         try:
+
             url_features = extract_url_features(
                 original_url
             )
@@ -493,6 +522,7 @@ def analyze_all(request: UnifiedAnalysisRequest):
             }
 
         except (ValueError, TypeError) as error:
+
             raise HTTPException(
                 status_code=400,
                 detail=f"Unable to analyse URL: {str(error)}"
@@ -502,17 +532,13 @@ def analyze_all(request: UnifiedAnalysisRequest):
     # 3. FAKE JOB ANALYSIS
     # =========================================
 
-    if request.job is not None:
+    # Supports BOTH job and job_description
 
-        job_data = request.job.model_dump()
+    job_data = get_job_data(request)
+
+    if job_data is not None:
 
         job_text = combine_job_text(job_data)
-
-        if not job_text.strip():
-            raise HTTPException(
-                status_code=400,
-                detail="Please provide job title or description."
-            )
 
         job_input = pd.DataFrame([{
             "job_text": job_text,
@@ -554,9 +580,13 @@ def analyze_all(request: UnifiedAnalysisRequest):
     # =========================================
 
     if not components:
+
         raise HTTPException(
             status_code=400,
-            detail="Provide at least one message, URL, or job posting."
+            detail=(
+                "Provide at least one message, URL, "
+                "or job posting."
+            )
         )
 
     # =========================================
@@ -574,8 +604,10 @@ def analyze_all(request: UnifiedAnalysisRequest):
 
     if overall_score >= 70:
         overall_level = "High"
+
     elif overall_score >= 30:
         overall_level = "Medium"
+
     else:
         overall_level = "Low"
 
@@ -602,7 +634,7 @@ def analyze_all(request: UnifiedAnalysisRequest):
     }
 
     # =========================================
-    # 7. GENERATE GENAI EXPLANATION (OPTIONAL)
+    # 7. GENERATE GENAI EXPLANATION
     # =========================================
 
     if request.include_explanation:
@@ -615,8 +647,8 @@ def analyze_all(request: UnifiedAnalysisRequest):
         if request.url is not None:
             original_inputs["url"] = request.url
 
-        if request.job is not None:
-            original_inputs["job"] = request.job.model_dump()
+        if job_data is not None:
+            original_inputs["job"] = job_data
 
         try:
 
@@ -639,7 +671,6 @@ def analyze_all(request: UnifiedAnalysisRequest):
                 )
             )
 
-    # Return final response
     return response_data
 
 
