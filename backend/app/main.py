@@ -1,13 +1,16 @@
 
+from datetime import datetime, timezone
 from pathlib import Path
 import re
 
 import joblib
 import pandas as pd
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
+from pymongo.errors import PyMongoError
 
+from backend.app.database import analyses_collection
 from backend.app.explanation_engine import generate_explanation
 from backend.app.url_features import extract_url_features
 
@@ -17,15 +20,12 @@ from backend.app.url_features import extract_url_features
 # =====================================================
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-
 MODEL_DIR = PROJECT_ROOT / "backend" / "models"
 
 
 # =====================================================
 # 2. LOAD MACHINE LEARNING MODELS
 # =====================================================
-
-# SMS Spam Detection Model
 
 sms_model = joblib.load(
     MODEL_DIR / "sms_spam_model.joblib"
@@ -35,8 +35,6 @@ sms_vectorizer = joblib.load(
     MODEL_DIR / "tfidf_vectorizer.joblib"
 )
 
-
-# Fake Job Detection Model
 
 fake_job_package = joblib.load(
     MODEL_DIR / "fake_job_model.joblib"
@@ -48,8 +46,6 @@ FAKE_JOB_THRESHOLD = float(
     fake_job_package["threshold"]
 )
 
-
-# Phishing URL Detection Model
 
 url_package = joblib.load(
     MODEL_DIR / "phishing_url_model.joblib"
@@ -67,11 +63,8 @@ PHISHING_CLASS = 1
 # =====================================================
 
 SMS_SPAM_THRESHOLD = 0.50
-
 URL_PHISHING_THRESHOLD = 0.50
-
 BORDERLINE_MARGIN = 0.10
-
 
 RISK_LEVEL_RANK = {
     "Low": 1,
@@ -79,12 +72,18 @@ RISK_LEVEL_RANK = {
     "High": 3
 }
 
-
 MALICIOUS_PREDICTIONS = {
     "SPAM",
     "PHISHING",
     "FRAUDULENT"
 }
+
+DISCLAIMER = (
+    "ScamShield AI provides experimental machine learning "
+    "predictions. Risk scores are probability estimates, "
+    "not proof of fraud or safety. Always verify information "
+    "independently."
+)
 
 
 # =====================================================
@@ -125,22 +124,12 @@ def build_component_result(
 
     return {
         "prediction": prediction,
-
-        "risk_score": round(
-            probability * 100,
-            2
-        ),
-
+        "risk_score": round(probability * 100, 2),
         "risk_level": risk_level,
-
         "classification_threshold": round(
-            threshold * 100,
-            2
+            threshold * 100, 2
         ),
-
-        "borderline": (
-            risk_level == "Medium"
-        )
+        "borderline": risk_level == "Medium"
     }
 
 
@@ -150,13 +139,11 @@ def build_component_result(
 
 app = FastAPI(
     title="ScamShield AI",
-
     description=(
         "AI-Powered Scam, Phishing URL "
         "and Fake Job Detection Platform"
     ),
-
-    version="1.4.0"
+    version="1.5.0"
 )
 
 
@@ -175,35 +162,21 @@ class MessageRequest(BaseModel):
 class FakeJobRequest(BaseModel):
 
     title: str = Field(default="", max_length=500)
-
     location: str = Field(default="", max_length=1000)
-
     department: str = Field(default="", max_length=1000)
-
     salary_range: str = Field(default="", max_length=1000)
-
     company_profile: str = Field(default="", max_length=10000)
-
     description: str = Field(default="", max_length=20000)
-
     requirements: str = Field(default="", max_length=10000)
-
     benefits: str = Field(default="", max_length=10000)
-
     employment_type: str = Field(default="", max_length=500)
-
     required_experience: str = Field(default="", max_length=500)
-
     required_education: str = Field(default="", max_length=500)
-
     industry: str = Field(default="", max_length=1000)
-
     function: str = Field(default="", max_length=1000)
 
     telecommuting: int = Field(default=0, ge=0, le=1)
-
     has_company_logo: int = Field(default=0, ge=0, le=1)
-
     has_questions: int = Field(default=0, ge=0, le=1)
 
 
@@ -344,11 +317,9 @@ def get_job_data(
                 detail="Job description cannot be empty."
             )
 
-        job_data = FakeJobRequest(
+        return FakeJobRequest(
             description=description
         ).model_dump()
-
-        return job_data
 
     return None
 
@@ -363,12 +334,10 @@ def calculate_overall_risk(
 
     highest_risk_component = max(
         components,
-
         key=lambda component: (
             RISK_LEVEL_RANK[
                 components[component]["risk_level"]
             ],
-
             components[component]["risk_score"]
         )
     )
@@ -378,17 +347,9 @@ def calculate_overall_risk(
     ]
 
     return {
-        "overall_risk_score": (
-            highest_result["risk_score"]
-        ),
-
-        "overall_risk_level": (
-            highest_result["risk_level"]
-        ),
-
-        "highest_risk_component": (
-            highest_risk_component
-        )
+        "overall_risk_score": highest_result["risk_score"],
+        "overall_risk_level": highest_result["risk_level"],
+        "highest_risk_component": highest_risk_component
     }
 
 
@@ -406,13 +367,11 @@ def clean_ai_explanation(
         ai_explanation = {}
 
     warning_signs = ai_explanation.get(
-        "warning_signs",
-        []
+        "warning_signs", []
     )
 
     safety_tips = ai_explanation.get(
-        "safety_tips",
-        []
+        "safety_tips", []
     )
 
     if not isinstance(warning_signs, list):
@@ -431,13 +390,9 @@ def clean_ai_explanation(
 
     warning_signs = [
         warning.strip()
-
         for warning in warning_signs
-
         if isinstance(warning, str)
-
         and warning.strip()
-
         and not any(
             phrase in warning.lower()
             for phrase in invalid_phrases
@@ -452,10 +407,7 @@ def clean_ai_explanation(
     if not has_malicious_prediction:
         warning_signs = []
 
-    summary = ai_explanation.get(
-        "summary",
-        ""
-    )
+    summary = ai_explanation.get("summary", "")
 
     if not isinstance(summary, str):
         summary = ""
@@ -472,15 +424,12 @@ def clean_ai_explanation(
 
     return {
         "summary": summary,
-
         "warning_signs": warning_signs,
-
         "safety_tips": [
             tip.strip()
             for tip in safety_tips
             if isinstance(tip, str) and tip.strip()
         ],
-
         "limitations": disclaimer
     }
 
@@ -494,9 +443,7 @@ def home():
 
     return {
         "message": "Welcome to ScamShield AI!",
-
         "status": "Backend is running successfully",
-
         "available_detection_models": [
             "SMS Spam Detection",
             "Phishing URL Detection",
@@ -514,9 +461,7 @@ def health_check():
 
     return {
         "status": "healthy",
-
         "project": "ScamShield AI",
-
         "models_loaded": {
             "sms_detection": True,
             "phishing_url_detection": True,
@@ -569,21 +514,14 @@ def predict_message(
 
     result = build_component_result(
         prediction=str(prediction).upper(),
-
         probability=spam_probability,
-
         threshold=SMS_SPAM_THRESHOLD
     )
 
     return {
         "message": original_message,
-
         **result,
-
-        "disclaimer": (
-            "Experimental SMS spam classifier. "
-            "The result is not proof of fraud or safety."
-        )
+        "disclaimer": DISCLAIMER
     }
 
 
@@ -598,9 +536,7 @@ def predict_fake_job(
 
     job_data = request.model_dump()
 
-    job_text = combine_job_text(
-        job_data
-    )
+    job_text = combine_job_text(job_data)
 
     if not job_text.strip():
 
@@ -611,11 +547,8 @@ def predict_fake_job(
 
     input_data = pd.DataFrame([{
         "job_text": job_text,
-
         "telecommuting": job_data["telecommuting"],
-
         "has_company_logo": job_data["has_company_logo"],
-
         "has_questions": job_data["has_questions"]
     }])
 
@@ -633,29 +566,20 @@ def predict_fake_job(
 
     prediction = (
         "FRAUDULENT"
-
         if fraud_probability >= FAKE_JOB_THRESHOLD
-
         else "LEGITIMATE"
     )
 
     result = build_component_result(
         prediction=prediction,
-
         probability=fraud_probability,
-
         threshold=FAKE_JOB_THRESHOLD
     )
 
     return {
         **result,
-
         "decision_threshold": FAKE_JOB_THRESHOLD,
-
-        "disclaimer": (
-            "Experimental fake job detection model. "
-            "Verify the employer independently."
-        )
+        "disclaimer": DISCLAIMER
     }
 
 
@@ -715,32 +639,21 @@ def predict_phishing_url(
 
     prediction_label = (
         "PHISHING"
-
         if prediction == PHISHING_CLASS
-
         else "LEGITIMATE"
     )
 
     result = build_component_result(
         prediction=prediction_label,
-
         probability=phishing_probability,
-
         threshold=URL_PHISHING_THRESHOLD
     )
 
     return {
         "url": original_url,
-
         **result,
-
         "features_analyzed": len(URL_FEATURE_COLUMNS),
-
-        "disclaimer": (
-            "Experimental phishing URL classifier. "
-            "The URL is not opened during analysis. "
-            "Verify the website before sharing information."
-        )
+        "disclaimer": DISCLAIMER
     }
 
 
@@ -754,6 +667,10 @@ def analyze_all(
 ):
 
     components = {}
+
+    original_inputs = {}
+
+    job_data = None
 
     # ---------------------------------------------
     # A. SMS ANALYSIS
@@ -778,39 +695,39 @@ def analyze_all(
 
             raise HTTPException(
                 status_code=400,
-                detail="Message must contain letters or numbers."
+                detail="Please enter a valid message."
             )
 
         message_vector = sms_vectorizer.transform(
             [cleaned_message]
         )
 
-        sms_prediction = sms_model.predict(
+        prediction = sms_model.predict(
             message_vector
         )[0]
 
-        sms_probabilities = sms_model.predict_proba(
+        probabilities = sms_model.predict_proba(
             message_vector
         )[0]
 
-        sms_classes = list(sms_model.classes_)
+        classes = list(sms_model.classes_)
 
-        spam_index = sms_classes.index("spam")
+        spam_index = classes.index("spam")
 
         spam_probability = float(
-            sms_probabilities[spam_index]
+            probabilities[spam_index]
         )
 
         components["message"] = build_component_result(
-            prediction=str(sms_prediction).upper(),
-
+            prediction=str(prediction).upper(),
             probability=spam_probability,
-
             threshold=SMS_SPAM_THRESHOLD
         )
 
+        original_inputs["message"] = original_message
+
     # ---------------------------------------------
-    # B. URL ANALYSIS
+    # B. PHISHING URL ANALYSIS
     # ---------------------------------------------
 
     if request.url is not None:
@@ -826,47 +743,31 @@ def analyze_all(
 
         try:
 
-            url_features = extract_url_features(
+            features = extract_url_features(
                 original_url
             )
 
-            url_input = pd.DataFrame(
-                [url_features],
+            input_data = pd.DataFrame(
+                [features],
                 columns=URL_FEATURE_COLUMNS
             )
 
-            url_prediction = int(
-                url_model.predict(url_input)[0]
+            prediction = int(
+                url_model.predict(input_data)[0]
             )
 
-            url_probabilities = url_model.predict_proba(
-                url_input
+            probabilities = url_model.predict_proba(
+                input_data
             )[0]
 
-            url_classes = list(url_model.classes_)
+            classes = list(url_model.classes_)
 
-            phishing_index = url_classes.index(
+            phishing_index = classes.index(
                 PHISHING_CLASS
             )
 
             phishing_probability = float(
-                url_probabilities[phishing_index]
-            )
-
-            url_prediction_label = (
-                "PHISHING"
-
-                if url_prediction == PHISHING_CLASS
-
-                else "LEGITIMATE"
-            )
-
-            components["url"] = build_component_result(
-                prediction=url_prediction_label,
-
-                probability=phishing_probability,
-
-                threshold=URL_PHISHING_THRESHOLD
+                probabilities[phishing_index]
             )
 
         except (ValueError, TypeError) as error:
@@ -876,59 +777,62 @@ def analyze_all(
                 detail=f"Unable to analyse URL: {str(error)}"
             )
 
+        prediction_label = (
+            "PHISHING"
+            if prediction == PHISHING_CLASS
+            else "LEGITIMATE"
+        )
+
+        components["url"] = build_component_result(
+            prediction=prediction_label,
+            probability=phishing_probability,
+            threshold=URL_PHISHING_THRESHOLD
+        )
+
+        original_inputs["url"] = original_url
+
     # ---------------------------------------------
-    # C. JOB ANALYSIS
+    # C. FAKE JOB ANALYSIS
     # ---------------------------------------------
 
     job_data = get_job_data(request)
 
     if job_data is not None:
 
-        job_text = combine_job_text(
-            job_data
-        )
+        job_text = combine_job_text(job_data)
 
-        job_input = pd.DataFrame([{
+        input_data = pd.DataFrame([{
             "job_text": job_text,
-
             "telecommuting": job_data["telecommuting"],
-
             "has_company_logo": job_data["has_company_logo"],
-
             "has_questions": job_data["has_questions"]
         }])
 
-        job_probabilities = fake_job_model.predict_proba(
-            job_input
+        probabilities = fake_job_model.predict_proba(
+            input_data
         )[0]
 
-        job_classes = list(fake_job_model.classes_)
+        classes = list(fake_job_model.classes_)
 
-        fraud_index = job_classes.index(1)
+        fraud_index = classes.index(1)
 
         fraud_probability = float(
-            job_probabilities[fraud_index]
+            probabilities[fraud_index]
         )
 
-        job_prediction = (
+        prediction_label = (
             "FRAUDULENT"
-
             if fraud_probability >= FAKE_JOB_THRESHOLD
-
             else "LEGITIMATE"
         )
 
         components["job"] = build_component_result(
-            prediction=job_prediction,
-
+            prediction=prediction_label,
             probability=fraud_probability,
-
             threshold=FAKE_JOB_THRESHOLD
         )
 
-        components["job"]["decision_threshold"] = (
-            FAKE_JOB_THRESHOLD
-        )
+        original_inputs["job"] = job_data
 
     # ---------------------------------------------
     # D. INPUT VALIDATION
@@ -938,89 +842,52 @@ def analyze_all(
 
         raise HTTPException(
             status_code=400,
-
             detail=(
-                "Provide at least one message, "
-                "URL, or job posting."
+                "Please provide at least one input: "
+                "message, URL, job or job description."
             )
         )
 
     # ---------------------------------------------
-    # E. OVERALL RISK
+    # E. OVERALL RISK CALCULATION
     # ---------------------------------------------
 
-    overall_result = calculate_overall_risk(
+    overall_risk = calculate_overall_risk(
         components
     )
 
     # ---------------------------------------------
-    # F. RESPONSE
+    # F. BUILD RESPONSE
     # ---------------------------------------------
 
-    disclaimer = (
-        "ScamShield AI uses experimental machine-learning models. "
-        "Scores are model probability estimates, not proof of fraud or safety. "
-        "Verify suspicious messages, websites, and employers independently."
-    )
-
     response_data = {
-
-        **overall_result,
-
-        "components_analyzed": list(
-            components.keys()
-        ),
-
-        "component_results": components,
-
-        "scoring_method": (
-            "Threshold-aware maximum component risk. "
-            "Each component is evaluated using its own model decision threshold. "
-            "Predictions within 10 percentage points of the threshold "
-            "are classified as Medium (Borderline). "
-            "The highest component risk level determines the overall level."
-        ),
-
-        "disclaimer": disclaimer
+        "project": "ScamShield AI",
+        "version": "1.5.0",
+        "components": components,
+        **overall_risk,
+        "explanation": None,
+        "disclaimer": DISCLAIMER
     }
 
     # ---------------------------------------------
-    # G. ORIGINAL INPUTS FOR EXPLANATION
+    # G. AI EXPLANATION
     # ---------------------------------------------
 
     if request.include_explanation:
 
-        original_inputs = {}
-
-        if request.message is not None:
-
-            original_inputs["message"] = request.message
-
-        if request.url is not None:
-
-            original_inputs["url"] = request.url
-
-        if job_data is not None:
-
-            original_inputs["job"] = job_data
-
         try:
 
             ai_explanation = generate_explanation(
-                analysis_result=response_data,
-
-                original_inputs=original_inputs,
-
-                language=request.language
+                response_data,
+                original_inputs,
+                request.language
             )
 
-            response_data["ai_explanation"] = (
+            response_data["explanation"] = (
                 clean_ai_explanation(
-                    ai_explanation=ai_explanation,
-
-                    components=components,
-
-                    disclaimer=disclaimer
+                    ai_explanation,
+                    components,
+                    DISCLAIMER
                 )
             )
 
@@ -1028,17 +895,92 @@ def analyze_all(
 
             raise HTTPException(
                 status_code=503,
-
                 detail=(
-                    "AI explanation service unavailable. "
-                    "Check whether Ollama is running. "
-                    f"Details: {str(error)}"
+                    "AI explanation service is unavailable. "
+                    "Please ensure Ollama is running."
                 )
             )
+
+    # ---------------------------------------------
+    # H. SAVE ANALYSIS TO MONGODB
+    # ---------------------------------------------
+
+    analysis_document = {
+        "created_at": datetime.now(timezone.utc),
+        "inputs": original_inputs,
+        "result": response_data
+    }
+
+    try:
+
+        insert_result = analyses_collection.insert_one(
+            analysis_document
+        )
+
+        response_data["analysis_id"] = str(
+            insert_result.inserted_id
+        )
+
+        response_data["created_at"] = (
+            analysis_document["created_at"].isoformat()
+        )
+
+    except PyMongoError:
+
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "Analysis completed, but the result "
+                "could not be saved to MongoDB."
+            )
+        )
 
     return response_data
 
 
 # =====================================================
-# END OF SCAMSHIELD AI
+# 19. ANALYSIS HISTORY ENDPOINT
 # =====================================================
+
+@app.get("/history")
+def get_analysis_history(
+    limit: int = Query(default=10, ge=1, le=100),
+    skip: int = Query(default=0, ge=0)
+):
+
+    try:
+
+        total_records = analyses_collection.count_documents({})
+
+        records = list(
+            analyses_collection.find()
+            .sort("created_at", -1)
+            .skip(skip)
+            .limit(limit)
+        )
+
+        history = []
+
+        for record in records:
+
+            history.append({
+                "analysis_id": str(record["_id"]),
+                "created_at": record["created_at"].isoformat(),
+                "inputs": record.get("inputs", {}),
+                "result": record.get("result", {})
+            })
+
+        return {
+            "total_records": total_records,
+            "limit": limit,
+            "skip": skip,
+            "returned_records": len(history),
+            "history": history
+        }
+
+    except PyMongoError:
+
+        raise HTTPException(
+            status_code=503,
+            detail="Unable to retrieve analysis history."
+        )

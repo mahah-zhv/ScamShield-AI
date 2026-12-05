@@ -53,3 +53,4 @@ htmlcov/
 # Local UCI dataset files
 /SMSSpamCollection
 /readme
+.env
