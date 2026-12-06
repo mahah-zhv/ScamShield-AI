@@ -1,16 +1,39 @@
 
 import json
+import os
 import re
 import requests
 
 
 # =====================================================
-# 1. OLLAMA CONFIGURATION
+# 1. AI PROVIDER CONFIGURATION
 # =====================================================
 
-OLLAMA_API_URL = "http://localhost:11434/api/chat"
-OLLAMA_MODEL = "qwen2.5:3b"
-OLLAMA_TIMEOUT = 300
+# Local development: ollama
+# Render deployment: groq
+
+AI_PROVIDER = os.getenv("AI_PROVIDER", "ollama").strip().lower()
+
+OLLAMA_API_URL = os.getenv(
+    "OLLAMA_API_URL",
+    "http://localhost:11434/api/chat"
+)
+
+OLLAMA_MODEL = os.getenv(
+    "OLLAMA_MODEL",
+    "qwen2.5:3b"
+)
+
+GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+
+GROQ_MODEL = os.getenv(
+    "GROQ_MODEL",
+    "openai/gpt-oss-20b"
+)
+
+GROQ_API_KEY = os.getenv("GROQ_API_KEY")
+
+AI_TIMEOUT = int(os.getenv("AI_TIMEOUT", "120"))
 
 
 # =====================================================
@@ -187,7 +210,7 @@ EVIDENCE_PATTERNS = {
 
 
 # =====================================================
-# 3. HELPER FUNCTIONS
+# 3. CONSTANTS AND HELPER FUNCTIONS
 # =====================================================
 
 MALICIOUS_PREDICTIONS = {
@@ -196,13 +219,11 @@ MALICIOUS_PREDICTIONS = {
     "FRAUDULENT"
 }
 
-
 COMPONENT_NAMES = {
     "message": "Message",
     "url": "URL",
     "job": "Job Description"
 }
-
 
 TAMIL_COMPONENT_NAMES = {
     "message": "செய்தி",
@@ -213,8 +234,8 @@ TAMIL_COMPONENT_NAMES = {
 
 def get_components(analysis_result):
     """
-    Read model predictions from the actual API response key.
-    main.py uses 'components', not 'component_results'.
+    Read predictions from the actual API response key.
+    main.py uses 'components'.
     """
 
     if not isinstance(analysis_result, dict):
@@ -233,10 +254,13 @@ def get_components(analysis_result):
 
 
 def get_prediction(result):
+
     if not isinstance(result, dict):
         return ""
 
-    return str(result.get("prediction", "")).upper().strip()
+    return str(
+        result.get("prediction", "")
+    ).upper().strip()
 
 
 # =====================================================
@@ -373,10 +397,6 @@ def generate_verified_warnings(
     evidence,
     language="English"
 ):
-    """
-    Generate warnings only from extracted evidence
-    belonging to components classified as malicious.
-    """
 
     verified_warnings = []
 
@@ -461,7 +481,6 @@ def generate_tamil_explanation(
     evidence
 ):
 
-    # IMPORTANT: main.py uses "components".
     components = get_components(analysis_result)
 
     overall_level = analysis_result.get(
@@ -582,7 +601,9 @@ STRICT RULES:
 6. Do not claim a legitimate result proves complete safety.
 7. Keep the explanation clear and professional.
 8. Distinguish model predictions from verified evidence.
-9. Return valid JSON only.
+9. Do not claim a URL was visited or checked online.
+10. Do not claim malware was found unless the supplied evidence says so.
+11. Return valid JSON only.
 
 Required JSON structure:
 
@@ -613,6 +634,7 @@ Explain the supplied model predictions.
 Do not change predictions or risk scores.
 Do not invent suspicious evidence.
 Do not assume that a high score proves fraud.
+Mention only risks relevant to the supplied input.
 Return JSON only.
 """
 
@@ -620,7 +642,52 @@ Return JSON only.
 
 
 # =====================================================
-# 9. OLLAMA API CALL
+# 9. AI RESPONSE PARSER
+# =====================================================
+
+def parse_ai_json(content):
+
+    if not isinstance(content, str) or not content.strip():
+        raise RuntimeError("AI provider returned an empty response.")
+
+    content = content.strip()
+
+    # Remove Markdown JSON fences if present.
+
+    if content.startswith("```"):
+
+        content = re.sub(
+            r"^```(?:json)?\s*",
+            "",
+            content,
+            flags=re.IGNORECASE
+        )
+
+        content = re.sub(
+            r"\s*```$",
+            "",
+            content
+        )
+
+    try:
+        result = json.loads(content)
+
+    except json.JSONDecodeError as error:
+
+        raise RuntimeError(
+            f"AI provider returned invalid JSON: {error}"
+        )
+
+    if not isinstance(result, dict):
+        raise RuntimeError(
+            "AI provider response must be a JSON object."
+        )
+
+    return result
+
+
+# =====================================================
+# 10. OLLAMA API CALL
 # =====================================================
 
 def call_ollama(
@@ -656,7 +723,7 @@ def call_ollama(
         response = requests.post(
             OLLAMA_API_URL,
             json=payload,
-            timeout=OLLAMA_TIMEOUT
+            timeout=AI_TIMEOUT
         )
 
         response.raise_for_status()
@@ -671,28 +738,224 @@ def call_ollama(
             ""
         )
 
-        if not content:
-            raise RuntimeError(
-                "Ollama returned an empty response."
-            )
-
-        return json.loads(content)
+        return parse_ai_json(content)
 
     except requests.exceptions.RequestException as error:
 
         raise RuntimeError(
             f"Ollama API connection failed: {error}"
+        ) from error
+
+
+# =====================================================
+# 11. GROQ API CALL
+# =====================================================
+
+def call_groq(
+    system_prompt,
+    user_prompt
+):
+
+    if not GROQ_API_KEY:
+        raise RuntimeError(
+            "GROQ_API_KEY is missing. Configure it in the environment."
         )
 
-    except json.JSONDecodeError as error:
+    payload = {
+        "model": GROQ_MODEL,
+
+        "messages": [
+            {
+                "role": "system",
+                "content": system_prompt
+            },
+            {
+                "role": "user",
+                "content": user_prompt
+            }
+        ],
+
+        "temperature": 0.2,
+
+        "response_format": {
+            "type": "json_object"
+        }
+    }
+
+    headers = {
+        "Authorization": f"Bearer {GROQ_API_KEY}",
+        "Content-Type": "application/json"
+    }
+
+    try:
+
+        response = requests.post(
+            GROQ_API_URL,
+            headers=headers,
+            json=payload,
+            timeout=AI_TIMEOUT
+        )
+
+        response.raise_for_status()
+
+        result = response.json()
+
+        choices = result.get("choices", [])
+
+        if not choices:
+            raise RuntimeError(
+                "Groq returned no response choices."
+            )
+
+        content = (
+            choices[0]
+            .get("message", {})
+            .get("content", "")
+        )
+
+        return parse_ai_json(content)
+
+    except requests.exceptions.HTTPError as error:
+
+        # Avoid printing or exposing the API key.
+
+        status_code = (
+            error.response.status_code
+            if error.response is not None
+            else "unknown"
+        )
+
+        response_text = ""
+
+        if error.response is not None:
+            response_text = error.response.text[:500]
 
         raise RuntimeError(
-            f"Ollama returned invalid JSON: {error}"
+            f"Groq API HTTP error ({status_code}): {response_text}"
+        ) from error
+
+    except requests.exceptions.RequestException as error:
+
+        raise RuntimeError(
+            f"Groq API connection failed: {error}"
+        ) from error
+
+
+# =====================================================
+# 12. AI PROVIDER ROUTER
+# =====================================================
+
+def call_ai_provider(
+    system_prompt,
+    user_prompt
+):
+
+    if AI_PROVIDER == "ollama":
+
+        return call_ollama(
+            system_prompt,
+            user_prompt
+        )
+
+    elif AI_PROVIDER == "groq":
+
+        return call_groq(
+            system_prompt,
+            user_prompt
+        )
+
+    else:
+
+        raise RuntimeError(
+            f"Unsupported AI_PROVIDER: {AI_PROVIDER}. "
+            "Use 'ollama' or 'groq'."
         )
 
 
 # =====================================================
-# 10. ENGLISH EXPLANATION GENERATOR
+# 13. DETERMINISTIC FALLBACK EXPLANATION
+# =====================================================
+
+def generate_fallback_explanation(
+    analysis_result,
+    components,
+    evidence
+):
+
+    overall_level = analysis_result.get(
+        "overall_risk_level",
+        "Unknown"
+    )
+
+    overall_score = analysis_result.get(
+        "overall_risk_score",
+        0
+    )
+
+    malicious_components = [
+        (component, result)
+        for component, result in components.items()
+        if get_prediction(result) in MALICIOUS_PREDICTIONS
+    ]
+
+    if malicious_components:
+
+        detected_names = [
+            COMPONENT_NAMES.get(component, component)
+            for component, _ in malicious_components
+        ]
+
+        summary = (
+            f"The analysis classified the following component(s) "
+            f"as potentially malicious: {', '.join(detected_names)}. "
+            f"Overall risk level: {overall_level}. "
+            f"Overall risk score: {overall_score}%. "
+            "Review the detected indicators before taking action."
+        )
+
+    else:
+
+        summary = (
+            f"No SPAM, PHISHING, or FRAUDULENT component prediction "
+            f"was returned by the models. Overall risk level: "
+            f"{overall_level}. Overall risk score: {overall_score}%. "
+            "This result does not guarantee complete safety."
+        )
+
+    warning_signs = generate_verified_warnings(
+        components,
+        evidence,
+        language="English"
+    )
+
+    safety_tips = [
+        "Verify suspicious requests through official channels.",
+        "Never share OTPs, passwords, or banking credentials.",
+        "Avoid clicking unexpected or unverified links."
+    ]
+
+    if str(overall_level).lower() == "high":
+
+        safety_tips.insert(
+            0,
+            "Treat this result with caution and do not act on the request until verified."
+        )
+
+    return {
+        "summary": summary,
+        "warning_signs": warning_signs,
+        "safety_tips": safety_tips,
+        "limitations": (
+            "The AI explanation service was unavailable, so a "
+            "rule-based fallback explanation was generated. "
+            "ScamShield AI is an experimental detection system. "
+            "Risk scores are estimates, not proof of fraud or safety."
+        )
+    }
+
+
+# =====================================================
+# 14. ENGLISH EXPLANATION GENERATOR
 # =====================================================
 
 def generate_english_explanation(
@@ -701,7 +964,6 @@ def generate_english_explanation(
     evidence
 ):
 
-    # IMPORTANT: main.py uses "components".
     components = get_components(analysis_result)
 
     system_prompt, user_prompt = build_english_prompt(
@@ -710,12 +972,31 @@ def generate_english_explanation(
         evidence
     )
 
-    ai_result = call_ollama(
-        system_prompt,
-        user_prompt
-    )
+    try:
 
-    explanation = validate_explanation(ai_result)
+        ai_result = call_ai_provider(
+            system_prompt,
+            user_prompt
+        )
+
+        explanation = validate_explanation(ai_result)
+
+        if not explanation["summary"]:
+            raise RuntimeError(
+                "AI provider returned an empty summary."
+            )
+
+    except (RuntimeError, ValueError, TypeError) as error:
+
+        print(
+            f"AI explanation unavailable. Using fallback: {error}"
+        )
+
+        return generate_fallback_explanation(
+            analysis_result,
+            components,
+            evidence
+        )
 
     # Correct HAM terminology.
 
@@ -730,7 +1011,7 @@ def generate_english_explanation(
     )
 
     # Never depend on AI-generated warnings.
-    # Generate warnings from verified extracted evidence.
+    # Generate warnings only from verified extracted evidence.
 
     explanation["warning_signs"] = generate_verified_warnings(
         components,
@@ -738,7 +1019,7 @@ def generate_english_explanation(
         language="English"
     )
 
-    # Use the official project disclaimer.
+    # Always use the official project disclaimer.
 
     explanation["limitations"] = analysis_result.get(
         "disclaimer",
@@ -750,7 +1031,7 @@ def generate_english_explanation(
 
 
 # =====================================================
-# 11. MAIN EXPLANATION FUNCTION
+# 15. MAIN EXPLANATION FUNCTION
 # =====================================================
 
 def generate_explanation(
@@ -761,6 +1042,9 @@ def generate_explanation(
 
     if not isinstance(analysis_result, dict):
         analysis_result = {}
+
+    if not isinstance(original_inputs, dict):
+        original_inputs = {}
 
     evidence = extract_evidence(
         original_inputs
