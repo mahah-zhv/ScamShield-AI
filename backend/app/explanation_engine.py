@@ -9,143 +9,238 @@ import requests
 # =====================================================
 
 OLLAMA_API_URL = "http://localhost:11434/api/chat"
-
 OLLAMA_MODEL = "qwen2.5:3b"
-
 OLLAMA_TIMEOUT = 300
 
 
 # =====================================================
 # 2. EVIDENCE PATTERNS
+# Each pattern contains:
+# (regex, English reason, Tamil reason)
 # =====================================================
 
 EVIDENCE_PATTERNS = {
-
     "message": [
         (
-            r"click now",
-            "Creates urgency and encourages the recipient to click."
+            r"click(?:\s+\w+){0,4}\s+(?:link|here|now)",
+            "Encourages the recipient to click a link.",
+            "ஒரு link-ஐ click செய்யுமாறு தூண்டுகிறது."
         ),
         (
             r"claim your prize",
-            "Encourages the recipient to claim an unexpected reward."
+            "Encourages the recipient to claim an unexpected prize.",
+            "எதிர்பாராத பரிசைப் பெறுமாறு தூண்டுகிறது."
+        ),
+        (
+            r"free\s+(?:iphone|mobile|phone|gift|prize)",
+            "Offers an unexpected free product or reward.",
+            "எதிர்பாராத இலவச பொருள் அல்லது பரிசு வழங்குவதாகக் கூறுகிறது."
         ),
         (
             r"free prize",
-            "Unexpected free prize offers can be used in prize scams."
+            "Unexpected free prize offers may be associated with prize scams.",
+            "எதிர்பாராத இலவச பரிசு மோசடியாக இருக்க வாய்ப்புள்ளது."
         ),
         (
             r"won a prize",
-            "Unexpected prize claims should be independently verified."
+            "Unexpected prize claims should be independently verified.",
+            "பரிசு வென்றதாக வரும் எதிர்பாராத தகவலைத் தனியாகச் சரிபார்க்க வேண்டும்."
         ),
         (
             r"congratulations",
-            "Unexpected congratulatory messages involving rewards should be verified."
+            "Unexpected congratulatory messages involving rewards should be verified.",
+            "பரிசு தொடர்பான எதிர்பாராத வாழ்த்துச் செய்திகளைச் சரிபார்க்க வேண்டும்."
         ),
         (
             r"cash reward",
-            "Unexpected cash reward offers may be associated with scams."
+            "Unexpected cash reward offers may be associated with scams.",
+            "எதிர்பாராத பணப் பரிசு மோசடியுடன் தொடர்புடையதாக இருக்கலாம்."
         ),
         (
             r"urgent",
-            "Urgent language may pressure recipients into acting quickly."
+            "Urgent language may pressure recipients into acting quickly.",
+            "அவசரமான மொழி உடனடியாகச் செயல்பட அழுத்தம் கொடுக்கலாம்."
         ),
         (
             r"verify your account",
-            "Requests to verify accounts may be used to obtain sensitive information."
+            "Account verification requests may be used to obtain sensitive information.",
+            "கணக்கைச் சரிபார்க்கும் கோரிக்கை தனிப்பட்ட தகவல்களைப் பெறப் பயன்படுத்தப்படலாம்."
         ),
         (
             r"share your otp",
-            "Requests for OTP information are a serious security warning."
+            "Requests for OTP information are a serious security warning.",
+            "OTP கேட்பது முக்கியமான பாதுகாப்பு எச்சரிக்கையாகும்."
         ),
         (
             r"password",
-            "Requests involving passwords require careful verification."
+            "Requests involving passwords require careful verification.",
+            "Password தொடர்பான கோரிக்கைகளை மிகவும் கவனமாகச் சரிபார்க்க வேண்டும்."
         ),
         (
             r"bank details",
-            "Requests for bank details may expose sensitive financial information."
+            "Requests for bank details may expose sensitive financial information.",
+            "வங்கி விவரங்களைக் கேட்பது நிதி சார்ந்த தனிப்பட்ட தகவல்களை ஆபத்துக்குள்ளாக்கலாம்."
         ),
         (
             r"limited time",
-            "Time pressure may encourage rushed decisions."
+            "Time pressure may encourage rushed decisions.",
+            "குறைந்த நேரம் என்ற அழுத்தம் அவசர முடிவுகளை எடுக்கத் தூண்டலாம்."
         ),
         (
             r"send money",
-            "Requests to send money should be independently verified."
+            "Requests to send money should be independently verified.",
+            "பணம் அனுப்புமாறு வரும் கோரிக்கைகளைத் தனியாகச் சரிபார்க்க வேண்டும்."
+        ),
+        (
+            r"click here",
+            "Encourages the recipient to follow an unspecified link.",
+            "குறிப்பிடப்படாத link-ஐ click செய்யுமாறு தூண்டுகிறது."
+        ),
+        (
+            r"guaranteed prize",
+            "Guaranteed prize claims should be independently verified.",
+            "உறுதியான பரிசு கிடைக்கும் என்ற கூற்றைத் தனியாகச் சரிபார்க்க வேண்டும்."
         )
     ],
 
     "url": [
         (
             r"secure-login",
-            "Login-related wording in an unfamiliar domain requires verification."
+            "Login-related wording in an unfamiliar domain requires verification.",
+            "அறிமுகமில்லாத domain-ல் login தொடர்பான சொற்கள் இருப்பதால் சரிபார்க்க வேண்டும்."
         ),
         (
             r"verify-account",
-            "Account-verification wording in an unfamiliar domain may indicate phishing."
+            "Account-verification wording in a domain may indicate phishing.",
+            "Domain-ல் account verification தொடர்பான சொற்கள் இருப்பது phishing அறிகுறியாக இருக்கலாம்."
         ),
         (
             r"account-verify",
-            "Account-verification wording in an unfamiliar domain may indicate phishing."
+            "Account-verification wording in a domain requires careful inspection.",
+            "Domain-ல் account verification தொடர்பான சொற்கள் இருப்பதால் கவனமாக ஆய்வு செய்ய வேண்டும்."
         ),
         (
             r"login",
-            "Login-related domain wording should be checked against the official website."
+            "Login-related domain wording should be checked against the official website.",
+            "Login தொடர்பான domain பெயரை அதிகாரப்பூர்வ website-உடன் ஒப்பிட்டுச் சரிபார்க்க வேண்டும்."
         ),
         (
             r"verify",
-            "Verification-related domain wording requires careful inspection."
+            "Verification-related domain wording requires careful inspection.",
+            "Verification தொடர்பான domain பெயரை கவனமாக ஆய்வு செய்ய வேண்டும்."
         ),
         (
             r"secure",
-            "Security-related wording alone does not establish that a domain is trustworthy."
+            "Security-related wording alone does not establish domain trustworthiness.",
+            "Secure போன்ற சொற்கள் இருப்பது மட்டுமே அந்த domain நம்பகமானது என்பதை உறுதிப்படுத்தாது."
         )
     ],
 
     "job": [
         (
             r"registration fee",
-            "Legitimate employers generally do not require applicants to pay registration fees."
+            "Requests for job registration fees may indicate recruitment fraud.",
+            "வேலைக்கான registration fee கேட்பது வேலைவாய்ப்பு மோசடியின் அறிகுறியாக இருக்கலாம்."
         ),
         (
             r"processing fee",
-            "Requests for job processing fees may indicate recruitment fraud."
+            "Requests for job processing fees may indicate recruitment fraud.",
+            "வேலைக்கான processing fee கேட்பது ஆட்சேர்ப்பு மோசடியைக் குறிக்கலாம்."
         ),
         (
             r"pay a fee",
-            "Requests for payment to obtain a job are suspicious."
+            "Requests for payment to obtain a job are suspicious.",
+            "வேலை பெறுவதற்குப் பணம் செலுத்துமாறு கேட்பது சந்தேகத்திற்குரியது."
         ),
         (
             r"no experience required",
-            "This phrase alone is not proof of fraud, but should be assessed with other job details."
+            "This phrase alone is not proof of fraud, but should be assessed with other details.",
+            "இந்தச் சொற்றொடர் மட்டும் மோசடியை நிரூபிக்காது; மற்ற விவரங்களுடன் சேர்த்துச் சரிபார்க்க வேண்டும்."
         ),
         (
             r"guaranteed income",
-            "Guaranteed income claims should be independently verified."
+            "Guaranteed income claims should be independently verified.",
+            "உறுதியான வருமானம் கிடைக்கும் என்ற கூற்றைத் தனியாகச் சரிபார்க்க வேண்டும்."
         ),
         (
             r"earn .* weekly",
-            "Unusually attractive weekly earnings should be checked against the employer's official information."
+            "Unusually attractive weekly earnings should be verified.",
+            "வழக்கத்திற்கு மாறாக அதிக வார வருமானம் கிடைக்கும் என்ற கூற்றைச் சரிபார்க்க வேண்டும்."
         ),
         (
             r"work from home",
-            "Work-from-home claims should be verified through the employer's official channels."
+            "Work-from-home claims should be verified through official employer channels.",
+            "வீட்டிலிருந்து வேலை என்ற வாய்ப்பை நிறுவனத்தின் அதிகாரப்பூர்வ வழிகளில் சரிபார்க்க வேண்டும்."
         ),
         (
             r"training fee",
-            "Requests for training fees before employment may indicate recruitment fraud."
+            "Requests for training fees before employment may indicate recruitment fraud.",
+            "வேலைக்கு முன்பாக training fee கேட்பது ஆட்சேர்ப்பு மோசடியின் அறிகுறியாக இருக்கலாம்."
         ),
         (
             r"immediate hiring",
-            "Immediate hiring claims should be checked against the official recruitment process."
+            "Immediate hiring claims should be checked against the official recruitment process.",
+            "உடனடி வேலைவாய்ப்பு என்ற கூற்றை நிறுவனத்தின் அதிகாரப்பூர்வ ஆட்சேர்ப்பு முறையுடன் ஒப்பிட்டுச் சரிபார்க்க வேண்டும்."
         )
     ]
 }
 
 
 # =====================================================
-# 3. EVIDENCE EXTRACTION
+# 3. HELPER FUNCTIONS
+# =====================================================
+
+MALICIOUS_PREDICTIONS = {
+    "SPAM",
+    "PHISHING",
+    "FRAUDULENT"
+}
+
+
+COMPONENT_NAMES = {
+    "message": "Message",
+    "url": "URL",
+    "job": "Job Description"
+}
+
+
+TAMIL_COMPONENT_NAMES = {
+    "message": "செய்தி",
+    "url": "URL",
+    "job": "வேலை விவரம்"
+}
+
+
+def get_components(analysis_result):
+    """
+    Read model predictions from the actual API response key.
+    main.py uses 'components', not 'component_results'.
+    """
+
+    if not isinstance(analysis_result, dict):
+        return {}
+
+    components = analysis_result.get("components", {})
+
+    if not isinstance(components, dict):
+        return {}
+
+    return {
+        name: result
+        for name, result in components.items()
+        if isinstance(result, dict)
+    }
+
+
+def get_prediction(result):
+    if not isinstance(result, dict):
+        return ""
+
+    return str(result.get("prediction", "")).upper().strip()
+
+
+# =====================================================
+# 4. EVIDENCE EXTRACTION
 # =====================================================
 
 def extract_evidence(original_inputs):
@@ -159,12 +254,16 @@ def extract_evidence(original_inputs):
     if not isinstance(original_inputs, dict):
         return evidence
 
-    message = original_inputs.get("message", "")
-    url = original_inputs.get("url", "")
+    message = str(
+        original_inputs.get("message", "") or ""
+    )
 
-    job_description = original_inputs.get(
-        "job_description",
-        ""
+    url = str(
+        original_inputs.get("url", "") or ""
+    )
+
+    job_description = str(
+        original_inputs.get("job_description", "") or ""
     )
 
     job_data = original_inputs.get("job", {})
@@ -181,43 +280,44 @@ def extract_evidence(original_inputs):
         job_text = str(job_data or "")
 
     if job_description:
-        job_text += " " + str(job_description)
+        job_text += " " + job_description
 
     inputs = {
-        "message": str(message or ""),
-        "url": str(url or ""),
+        "message": message,
+        "url": url,
         "job": job_text
     }
 
-    for component, text in inputs.items():
+    for component, original_text in inputs.items():
 
-        text_lower = text.lower()
-
-        for pattern, reason in EVIDENCE_PATTERNS.get(
-            component,
-            []
+        for pattern, reason_en, reason_ta in EVIDENCE_PATTERNS.get(
+            component, []
         ):
 
-            matches = re.finditer(
+            for match in re.finditer(
                 pattern,
-                text_lower,
+                original_text,
                 re.IGNORECASE
-            )
+            ):
 
-            for match in matches:
+                phrase = original_text[
+                    match.start():match.end()
+                ]
 
-                phrase = text[match.start():match.end()]
-
-                evidence[component].append({
+                item = {
                     "phrase": phrase,
-                    "reason": reason
-                })
+                    "reason": reason_en,
+                    "reason_ta": reason_ta
+                }
+
+                if item not in evidence[component]:
+                    evidence[component].append(item)
 
     return evidence
 
 
 # =====================================================
-# 4. EXPLANATION VALIDATION
+# 5. EXPLANATION VALIDATION
 # =====================================================
 
 def validate_explanation(data):
@@ -245,28 +345,115 @@ def validate_explanation(data):
     if not isinstance(limitations, str):
         limitations = ""
 
-    warning_signs = [
-        str(item)
-        for item in warning_signs
-        if item
-    ]
-
-    safety_tips = [
-        str(item)
-        for item in safety_tips
-        if item
-    ]
-
     return {
-        "summary": summary,
-        "warning_signs": warning_signs,
-        "safety_tips": safety_tips,
-        "limitations": limitations
+        "summary": summary.strip(),
+
+        "warning_signs": [
+            str(item).strip()
+            for item in warning_signs
+            if isinstance(item, str) and item.strip()
+        ],
+
+        "safety_tips": [
+            str(item).strip()
+            for item in safety_tips
+            if isinstance(item, str) and item.strip()
+        ],
+
+        "limitations": limitations.strip()
     }
 
 
 # =====================================================
-# 5. TAMIL EXPLANATION
+# 6. VERIFIED WARNING GENERATOR
+# =====================================================
+
+def generate_verified_warnings(
+    components,
+    evidence,
+    language="English"
+):
+    """
+    Generate warnings only from extracted evidence
+    belonging to components classified as malicious.
+    """
+
+    verified_warnings = []
+
+    component_aliases = {
+        "message": ["message"],
+        "url": ["url"],
+        "job": ["job"]
+    }
+
+    for component, result in components.items():
+
+        prediction = get_prediction(result)
+
+        if prediction not in MALICIOUS_PREDICTIONS:
+            continue
+
+        aliases = component_aliases.get(
+            component,
+            [component]
+        )
+
+        for alias in aliases:
+
+            for item in evidence.get(alias, []):
+
+                if not isinstance(item, dict):
+                    continue
+
+                phrase = str(
+                    item.get("phrase", "")
+                ).strip()
+
+                if not phrase:
+                    continue
+
+                if language == "Tamil":
+
+                    component_name = TAMIL_COMPONENT_NAMES.get(
+                        component,
+                        component
+                    )
+
+                    reason = item.get(
+                        "reason_ta",
+                        "இந்தச் சொற்றொடரைச் சரிபார்க்க வேண்டும்."
+                    )
+
+                    warning = (
+                        f"{component_name}: "
+                        f"'{phrase}' - {reason}"
+                    )
+
+                else:
+
+                    component_name = COMPONENT_NAMES.get(
+                        component,
+                        component
+                    )
+
+                    reason = item.get(
+                        "reason",
+                        "This phrase requires verification."
+                    )
+
+                    warning = (
+                        f"{component_name}: "
+                        f"'{phrase}' - {reason}"
+                    )
+
+                if warning not in verified_warnings:
+                    verified_warnings.append(warning)
+
+    return verified_warnings
+
+
+# =====================================================
+# 7. TAMIL EXPLANATION
 # =====================================================
 
 def generate_tamil_explanation(
@@ -274,10 +461,8 @@ def generate_tamil_explanation(
     evidence
 ):
 
-    components = analysis_result.get(
-        "component_results",
-        {}
-    )
+    # IMPORTANT: main.py uses "components".
+    components = get_components(analysis_result)
 
     overall_level = analysis_result.get(
         "overall_risk_level",
@@ -289,45 +474,54 @@ def generate_tamil_explanation(
         0
     )
 
+    warning_signs = generate_verified_warnings(
+        components,
+        evidence,
+        language="Tamil"
+    )
+
+    malicious_components = [
+        (component, result)
+        for component, result in components.items()
+        if get_prediction(result) in MALICIOUS_PREDICTIONS
+    ]
+
     summary = (
         f"மொத்த Risk Level: {overall_level}. "
         f"மொத்த Risk Score: {overall_score}%. "
     )
 
-    warning_signs = []
+    if malicious_components:
 
-    component_names = {
-        "message": "Message",
-        "url": "URL",
-        "job": "Job Description"
-    }
+        for component, result in malicious_components:
 
-    malicious_predictions = {
-        "SPAM",
-        "PHISHING",
-        "FRAUDULENT"
-    }
+            component_name = TAMIL_COMPONENT_NAMES.get(
+                component,
+                component
+            )
 
-    for component, result in components.items():
-
-        prediction = result.get("prediction", "")
-
-        if prediction in malicious_predictions:
+            prediction = get_prediction(result)
 
             summary += (
-                f"{component_names.get(component, component)} "
+                f"{component_name} "
                 f"{prediction} என வகைப்படுத்தப்பட்டுள்ளது. "
             )
 
-            for item in evidence.get(component, []):
+        if not warning_signs:
+            summary += (
+                "மாதிரியில் சந்தேகத்திற்குரிய வகைப்பாடு கிடைத்துள்ளது. "
+                "ஆனால் முன்கூட்டியே வரையறுக்கப்பட்ட evidence patterns "
+                "பொருந்தவில்லை. கூடுதல் சரிபார்ப்பு அவசியம்."
+            )
 
-                warning_signs.append(
-                    f"{component_names.get(component, component)}: "
-                    f"'{item['phrase']}' - {item['reason']}"
-                )
+    else:
 
-    if not warning_signs:
-        summary += "குறிப்பிடத்தக்க suspicious evidence கண்டறியப்படவில்லை."
+        summary += (
+            "தனித்தனி model predictions-ல் SPAM, PHISHING அல்லது "
+            "FRAUDULENT வகைப்பாடு எதுவும் கிடைக்கவில்லை. "
+            "இருப்பினும் Risk Score-ஐ மட்டும் வைத்து முழுமையான "
+            "பாதுகாப்பை உறுதிப்படுத்த முடியாது."
+        )
 
     safety_tips = [
         "சந்தேகமான links-ஐ click செய்ய வேண்டாம்.",
@@ -335,14 +529,14 @@ def generate_tamil_explanation(
         "நிறுவனத்தின் அதிகாரப்பூர்வ website மூலம் தகவல்களைச் சரிபார்க்கவும்."
     ]
 
-    if overall_level == "High":
+    if str(overall_level).lower() == "high":
 
         safety_tips.insert(
             0,
             "இந்த உள்ளடக்கத்தில் அதிக risk உள்ளது. உடனடியாக நம்பி செயல்பட வேண்டாம்."
         )
 
-    elif overall_level == "Low":
+    elif str(overall_level).lower() == "low":
 
         safety_tips = [
             "தகவலின் உண்மைத்தன்மையை அதிகாரப்பூர்வ வழிகளில் சரிபார்க்கவும்.",
@@ -353,15 +547,18 @@ def generate_tamil_explanation(
         "summary": summary,
         "warning_signs": warning_signs,
         "safety_tips": safety_tips,
-        "limitations": analysis_result.get(
-            "disclaimer",
-            "இது ஒரு பரிசோதனை நிலையில் உள்ள AI detection system."
+        "limitations": (
+            "ScamShield AI ஒரு பரிசோதனை நிலையில் உள்ள "
+            "Machine Learning மற்றும் AI detection system ஆகும். "
+            "Risk Score என்பது ஒரு கணிப்பு மட்டுமே; "
+            "மோசடி அல்லது பாதுகாப்புக்கான இறுதியான ஆதாரம் அல்ல. "
+            "தகவல்களைத் தனியாகச் சரிபார்க்கவும்."
         )
     }
 
 
 # =====================================================
-# 6. ENGLISH SYSTEM PROMPT
+# 8. ENGLISH SYSTEM PROMPT
 # =====================================================
 
 def build_english_prompt(
@@ -377,14 +574,15 @@ Your task is to explain machine-learning detection results.
 
 STRICT RULES:
 
-1. Never change the model predictions or risk scores.
+1. Never change model predictions or risk scores.
 2. HAM means a legitimate message.
 3. Do not describe HAM as suspicious.
 4. Do not invent evidence.
 5. Explain only the supplied evidence.
 6. Do not claim a legitimate result proves complete safety.
 7. Keep the explanation clear and professional.
-8. Return valid JSON only.
+8. Distinguish model predictions from verified evidence.
+9. Return valid JSON only.
 
 Required JSON structure:
 
@@ -399,20 +597,22 @@ Required JSON structure:
     user_prompt = f"""
 ANALYSIS RESULT:
 
-{json.dumps(analysis_result, indent=2)}
+{json.dumps(analysis_result, indent=2, ensure_ascii=False)}
 
 ORIGINAL INPUTS:
 
-{json.dumps(original_inputs, indent=2)}
+{json.dumps(original_inputs, indent=2, ensure_ascii=False)}
 
 EXTRACTED EVIDENCE:
 
-{json.dumps(evidence, indent=2)}
+{json.dumps(evidence, indent=2, ensure_ascii=False)}
 
 Generate a concise English explanation.
 
+Explain the supplied model predictions.
 Do not change predictions or risk scores.
 Do not invent suspicious evidence.
+Do not assume that a high score proves fraud.
 Return JSON only.
 """
 
@@ -420,7 +620,7 @@ Return JSON only.
 
 
 # =====================================================
-# 7. OLLAMA API CALL
+# 9. OLLAMA API CALL
 # =====================================================
 
 def call_ollama(
@@ -484,15 +684,15 @@ def call_ollama(
             f"Ollama API connection failed: {error}"
         )
 
-    except json.JSONDecodeError:
+    except json.JSONDecodeError as error:
 
         raise RuntimeError(
-            "Ollama returned invalid JSON."
+            f"Ollama returned invalid JSON: {error}"
         )
 
 
 # =====================================================
-# 8. ENGLISH EXPLANATION GENERATOR
+# 10. ENGLISH EXPLANATION GENERATOR
 # =====================================================
 
 def generate_english_explanation(
@@ -501,21 +701,8 @@ def generate_english_explanation(
     evidence
 ):
 
-    components = analysis_result.get(
-        "component_results",
-        {}
-    )
-
-    malicious_predictions = {
-        "SPAM",
-        "PHISHING",
-        "FRAUDULENT"
-    }
-
-    has_malicious_prediction = any(
-        result.get("prediction") in malicious_predictions
-        for result in components.values()
-    )
+    # IMPORTANT: main.py uses "components".
+    components = get_components(analysis_result)
 
     system_prompt, user_prompt = build_english_prompt(
         analysis_result,
@@ -528,105 +715,42 @@ def generate_english_explanation(
         user_prompt
     )
 
-    explanation = validate_explanation(
-        ai_result
-    )
+    explanation = validate_explanation(ai_result)
 
     # Correct HAM terminology.
 
-    explanation["summary"] = explanation[
-        "summary"
-    ].replace(
+    explanation["summary"] = explanation["summary"].replace(
         "HAM (Highly Acceptable Mail)",
         "HAM (legitimate message)"
     )
 
-    explanation["summary"] = explanation[
-        "summary"
-    ].replace(
+    explanation["summary"] = explanation["summary"].replace(
         "HAM (Highly Acceptable Message)",
         "HAM (legitimate message)"
     )
 
-    # No warnings when every prediction is legitimate.
+    # Never depend on AI-generated warnings.
+    # Generate warnings from verified extracted evidence.
 
-    if not has_malicious_prediction:
+    explanation["warning_signs"] = generate_verified_warnings(
+        components,
+        evidence,
+        language="English"
+    )
 
-        explanation["warning_signs"] = []
-
-    else:
-
-        # Generate warnings from actual extracted evidence.
-        # Do not depend on AI paraphrasing exact evidence phrases.
-
-        verified_warnings = []
-
-        component_aliases = {
-            "message": ["message"],
-            "url": ["url"],
-            "job": ["job", "job_description"]
-        }
-
-        for component, result in components.items():
-
-            if result.get("prediction") not in malicious_predictions:
-                continue
-
-            aliases = component_aliases.get(
-                component,
-                [component]
-            )
-
-            component_evidence = []
-
-            for alias in aliases:
-
-                component_evidence.extend(
-                    evidence.get(alias, [])
-                )
-
-            for item in component_evidence:
-
-                if not isinstance(item, dict):
-                    continue
-
-                phrase = item.get(
-                    "phrase",
-                    ""
-                ).strip()
-
-                reason = item.get(
-                    "reason",
-                    "This phrase may indicate suspicious activity."
-                ).strip()
-
-                if phrase:
-
-                    warning = (
-                        f"{component.title()}: "
-                        f"'{phrase}' - {reason}"
-                    )
-
-                    if warning not in verified_warnings:
-
-                        verified_warnings.append(
-                            warning
-                        )
-
-        explanation["warning_signs"] = verified_warnings
-
-    # Use the project's official disclaimer.
+    # Use the official project disclaimer.
 
     explanation["limitations"] = analysis_result.get(
         "disclaimer",
-        "This is an experimental AI detection system."
+        "This is an experimental AI detection system. "
+        "Risk scores are estimates, not proof of fraud or safety."
     )
 
     return explanation
 
 
 # =====================================================
-# 9. MAIN EXPLANATION FUNCTION
+# 11. MAIN EXPLANATION FUNCTION
 # =====================================================
 
 def generate_explanation(
@@ -634,6 +758,9 @@ def generate_explanation(
     original_inputs,
     language="English"
 ):
+
+    if not isinstance(analysis_result, dict):
+        analysis_result = {}
 
     evidence = extract_evidence(
         original_inputs
@@ -645,10 +772,7 @@ def generate_explanation(
         else "english"
     )
 
-    if normalized_language in [
-        "tamil",
-        "ta"
-    ]:
+    if normalized_language in ["tamil", "ta"]:
 
         return generate_tamil_explanation(
             analysis_result,
