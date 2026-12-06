@@ -1,7 +1,8 @@
 
+import logging
+import re
 from datetime import datetime, timezone
 from pathlib import Path
-import re
 
 import joblib
 import pandas as pd
@@ -14,6 +15,9 @@ from pymongo.errors import PyMongoError
 from backend.app.database import analyses_collection
 from backend.app.explanation_engine import generate_explanation
 from backend.app.url_features import extract_url_features
+
+
+logger = logging.getLogger(__name__)
 
 
 # =====================================================
@@ -144,7 +148,7 @@ app = FastAPI(
         "AI-Powered Scam, Phishing URL "
         "and Fake Job Detection Platform"
     ),
-    version="1.5.0"
+    version="1.6.0"
 )
 
 app.add_middleware(
@@ -158,6 +162,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 # =====================================================
 # 6. REQUEST MODELS
@@ -337,7 +342,80 @@ def get_job_data(
 
 
 # =====================================================
-# 11. OVERALL RISK AGGREGATION
+# 11. URL EXTRACTION AND ANALYSIS
+# =====================================================
+
+def extract_urls_from_message(message: str) -> list[str]:
+    """Extract HTTP, HTTPS and www URLs from a message."""
+
+    url_pattern = r"""(?i)\b(?:https?://|www\.)[^\s<>"']+"""
+
+    urls = re.findall(url_pattern, message)
+
+    cleaned_urls = []
+
+    for url in urls:
+
+        url = url.rstrip(".,!?;:)]}")
+
+        if url.startswith("www."):
+            url = "https://" + url
+
+        if url:
+            cleaned_urls.append(url)
+
+    return list(dict.fromkeys(cleaned_urls))
+
+
+def analyze_url_component(original_url: str) -> dict:
+    """Analyse one URL using the phishing detection model."""
+
+    features = extract_url_features(
+        original_url
+    )
+
+    input_data = pd.DataFrame(
+        [features],
+        columns=URL_FEATURE_COLUMNS
+    )
+
+    prediction = int(
+        url_model.predict(input_data)[0]
+    )
+
+    probabilities = url_model.predict_proba(
+        input_data
+    )[0]
+
+    classes = list(url_model.classes_)
+
+    phishing_index = classes.index(
+        PHISHING_CLASS
+    )
+
+    phishing_probability = float(
+        probabilities[phishing_index]
+    )
+
+    prediction_label = (
+        "PHISHING"
+        if prediction == PHISHING_CLASS
+        else "LEGITIMATE"
+    )
+
+    result = build_component_result(
+        prediction=prediction_label,
+        probability=phishing_probability,
+        threshold=URL_PHISHING_THRESHOLD
+    )
+
+    result["url"] = original_url
+
+    return result
+
+
+# =====================================================
+# 12. OVERALL RISK AGGREGATION
 # =====================================================
 
 def calculate_overall_risk(
@@ -366,7 +444,7 @@ def calculate_overall_risk(
 
 
 # =====================================================
-# 12. AI EXPLANATION VALIDATION
+# 13. AI EXPLANATION VALIDATION
 # =====================================================
 
 def clean_ai_explanation(
@@ -447,7 +525,7 @@ def clean_ai_explanation(
 
 
 # =====================================================
-# 13. HOME ENDPOINT
+# 14. HOME ENDPOINT
 # =====================================================
 
 @app.get("/")
@@ -465,7 +543,7 @@ def home():
 
 
 # =====================================================
-# 14. HEALTH CHECK
+# 15. HEALTH CHECK
 # =====================================================
 
 @app.get("/health")
@@ -483,7 +561,7 @@ def health_check():
 
 
 # =====================================================
-# 15. SMS SPAM DETECTION
+# 16. SMS SPAM DETECTION
 # =====================================================
 
 @app.post("/predict")
@@ -538,7 +616,7 @@ def predict_message(
 
 
 # =====================================================
-# 16. FAKE JOB DETECTION
+# 17. FAKE JOB DETECTION
 # =====================================================
 
 @app.post("/predict/job")
@@ -596,7 +674,7 @@ def predict_fake_job(
 
 
 # =====================================================
-# 17. PHISHING URL DETECTION
+# 18. PHISHING URL DETECTION
 # =====================================================
 
 @app.post("/predict/url")
@@ -615,31 +693,8 @@ def predict_phishing_url(
 
     try:
 
-        features = extract_url_features(
+        result = analyze_url_component(
             original_url
-        )
-
-        input_data = pd.DataFrame(
-            [features],
-            columns=URL_FEATURE_COLUMNS
-        )
-
-        prediction = int(
-            url_model.predict(input_data)[0]
-        )
-
-        probabilities = url_model.predict_proba(
-            input_data
-        )[0]
-
-        classes = list(url_model.classes_)
-
-        phishing_index = classes.index(
-            PHISHING_CLASS
-        )
-
-        phishing_probability = float(
-            probabilities[phishing_index]
         )
 
     except (ValueError, TypeError) as error:
@@ -648,18 +703,6 @@ def predict_phishing_url(
             status_code=400,
             detail=f"Unable to analyse URL: {str(error)}"
         )
-
-    prediction_label = (
-        "PHISHING"
-        if prediction == PHISHING_CLASS
-        else "LEGITIMATE"
-    )
-
-    result = build_component_result(
-        prediction=prediction_label,
-        probability=phishing_probability,
-        threshold=URL_PHISHING_THRESHOLD
-    )
 
     return {
         "url": original_url,
@@ -670,7 +713,7 @@ def predict_phishing_url(
 
 
 # =====================================================
-# 18. UNIFIED ANALYSIS ENDPOINT
+# 19. UNIFIED ANALYSIS ENDPOINT
 # =====================================================
 
 @app.post("/analyze")
@@ -679,10 +722,7 @@ def analyze_all(
 ):
 
     components = {}
-
     original_inputs = {}
-
-    job_data = None
 
     # ---------------------------------------------
     # A. SMS ANALYSIS
@@ -739,9 +779,12 @@ def analyze_all(
         original_inputs["message"] = original_message
 
     # ---------------------------------------------
-    # B. PHISHING URL ANALYSIS
+    # B. AUTOMATIC + DIRECT URL ANALYSIS
     # ---------------------------------------------
 
+    urls_to_analyze = []
+
+    # Direct URL supplied by the user
     if request.url is not None:
 
         original_url = request.url.strip()
@@ -753,33 +796,29 @@ def analyze_all(
                 detail="URL cannot be empty."
             )
 
+        urls_to_analyze.append(original_url)
+
+    # Automatically extract URLs from message
+    if request.message is not None:
+
+        extracted_urls = extract_urls_from_message(
+            request.message
+        )
+
+        urls_to_analyze.extend(extracted_urls)
+
+    # Remove duplicate URLs
+    urls_to_analyze = list(
+        dict.fromkeys(urls_to_analyze)
+    )
+
+    # Analyse all detected URLs
+    for index, original_url in enumerate(urls_to_analyze):
+
         try:
 
-            features = extract_url_features(
+            url_result = analyze_url_component(
                 original_url
-            )
-
-            input_data = pd.DataFrame(
-                [features],
-                columns=URL_FEATURE_COLUMNS
-            )
-
-            prediction = int(
-                url_model.predict(input_data)[0]
-            )
-
-            probabilities = url_model.predict_proba(
-                input_data
-            )[0]
-
-            classes = list(url_model.classes_)
-
-            phishing_index = classes.index(
-                PHISHING_CLASS
-            )
-
-            phishing_probability = float(
-                probabilities[phishing_index]
             )
 
         except (ValueError, TypeError) as error:
@@ -789,19 +828,20 @@ def analyze_all(
                 detail=f"Unable to analyse URL: {str(error)}"
             )
 
-        prediction_label = (
-            "PHISHING"
-            if prediction == PHISHING_CLASS
-            else "LEGITIMATE"
+        component_name = (
+            "url" if index == 0
+            else f"url_{index + 1}"
         )
 
-        components["url"] = build_component_result(
-            prediction=prediction_label,
-            probability=phishing_probability,
-            threshold=URL_PHISHING_THRESHOLD
-        )
+        components[component_name] = url_result
 
-        original_inputs["url"] = original_url
+    if urls_to_analyze:
+
+        original_inputs["url"] = urls_to_analyze[0]
+
+        original_inputs["extracted_urls"] = (
+            urls_to_analyze
+        )
 
     # ---------------------------------------------
     # C. FAKE JOB ANALYSIS
@@ -874,8 +914,9 @@ def analyze_all(
 
     response_data = {
         "project": "ScamShield AI",
-        "version": "1.5.0",
+        "version": "1.6.0",
         "components": components,
+        "detected_urls": urls_to_analyze,
         **overall_risk,
         "explanation": None,
         "disclaimer": DISCLAIMER
@@ -903,14 +944,15 @@ def analyze_all(
                 )
             )
 
-        except RuntimeError as error:
+        except RuntimeError:
+
+            logger.exception(
+                "AI explanation generation failed"
+            )
 
             raise HTTPException(
                 status_code=503,
-                detail=(
-                    "AI explanation service is unavailable. "
-                    "Please ensure Ollama is running."
-                )
+                detail="AI explanation service is unavailable."
             )
 
     # ---------------------------------------------
@@ -939,6 +981,8 @@ def analyze_all(
 
     except PyMongoError:
 
+        logger.exception("MongoDB insert failed")
+
         raise HTTPException(
             status_code=503,
             detail=(
@@ -951,7 +995,7 @@ def analyze_all(
 
 
 # =====================================================
-# 19. ANALYSIS HISTORY ENDPOINT
+# 20. ANALYSIS HISTORY ENDPOINT
 # =====================================================
 
 @app.get("/history")
@@ -991,6 +1035,10 @@ def get_analysis_history(
         }
 
     except PyMongoError:
+
+        logger.exception(
+            "MongoDB history retrieval failed"
+        )
 
         raise HTTPException(
             status_code=503,
