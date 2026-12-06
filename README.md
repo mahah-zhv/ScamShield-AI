@@ -347,3 +347,19 @@ Developed as a hands-on learning project to explore Machine Learning, Generative
 ---
 
 **ScamShield AI — Intelligent Cyber Defence Powered by Machine Learning & AI.**
+## 📸 Project Screenshots
+
+### 1. ScamShield AI Dashboard
+![ScamShield Dashboard](docs/images/scamshield-dashboard.png)
+
+### 2. Scam Detection Result
+![ScamShield Detection](docs/images/scamshield-detection.png)
+
+### 3. Database Intelligence
+![Database Intelligence](docs/images/Database%20Intelligence.png)
+
+### 4. Phishing Classification Report
+![Phishing Classification Report](docs/images/phishing_classification_report.png)
+
+### 5. Phishing Confusion Matrix
+![Phishing Confusion Matrix](docs/images/phishing_confusion_matrix.png)
