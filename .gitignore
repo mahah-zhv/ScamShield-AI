@@ -19,7 +19,6 @@ env/
 
 # Model files
 *.pkl
-*.joblib
 *.h5
 *.keras
 *.pt
